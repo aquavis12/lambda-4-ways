@@ -1,0 +1,7 @@
+{
+  "orderId": "1001",
+  "items": [
+    { "name": "Keyboard", "price": 1500, "qty": 1 },
+    { "name": "Mouse", "price": 500, "qty": 2 }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "Records": [
+    {
+      "s3": {
+        "bucket": { "name": "REPLACE_WITH_YOUR_BUCKET" },
+        "object": { "key": "orders/order-1001.json" }
+      }
+    }
+  ]
+}
