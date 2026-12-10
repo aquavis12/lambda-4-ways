@@ -1,85 +1,351 @@
-# Lambda Event Function + Web Function demo
+# AWS Lambda Event Function + Web Function demo
 
-A small order service built with two kinds of AWS Lambda: a **Web Function** (Node.js, Express) that receives orders, and an **Event Function** (Python) that processes them when the order file lands in S3. Made for the V Cloud AI YouTube video "AWS Lambda is NOT Just Lambda Anymore".
+A small order service built with two kinds of AWS Lambda:
 
-This is demo code. The Web Function URL is public by default, so delete everything after you practise. Check the AWS Lambda docs for current Regions, runtimes and pricing.
+- **Web Function** (Node.js, Express): a normal web server on Lambda that receives orders.
+- **Event Function** (Python): runs automatically when an order file lands in S3, calculates the total and sends an email.
 
-## Step-by-step
+Made for the V Cloud AI YouTube video "AWS Lambda is NOT Just Lambda Anymore" (in Telugu). Website: https://vishnurachapudi.com
 
-Demo story: a customer places an order through the Web Function API. The order file lands in S3. The Event Function processes it, saves the result and sends an email.
+> This is demo code. The Web Function URL is **public by default**, so delete everything when you finish practising. Always check the AWS Lambda docs for current Regions, runtimes and pricing.
 
-    curl POST /orders  ->  Web Function  ->  S3 orders/  ->  Event Function  ->  S3 processed/ + email (SNS)
-    curl GET /orders/1001 reads processed/ and shows the result
+## How it works
 
-Replace these placeholders everywhere: BUCKET (your bucket), ACCOUNT_ID, REGION, TOPIC_ARN.
+```
+POST /orders  ->  Web Function  ->  S3 (orders/)  ->  Event Function  ->  S3 (processed/) + email via SNS
+GET /orders/1001  ->  Web Function reads processed/ and shows the result
+```
 
-## Before you record (do this once, then rehearse the whole demo once)
+The two functions never call each other. S3 links them: the Web Function saves a file, and the new file triggers the Event Function. The Event Function writes its result to a different folder (`processed/`), so it never triggers itself in a loop.
 
-0. Region: Web Functions launched in only five Regions (per the AWS launch post): us-east-1 (N. Virginia), us-east-2 (Ohio), us-west-2 (Oregon), ap-northeast-1 (Tokyo), eu-west-1 (Ireland). Mumbai (ap-south-1) was NOT in that list. Use us-east-1 for everything (S3, SNS, both functions) and check the AWS docs for newer Regions.
-   Check the CLI: `aws lambda-web help` (if the command is missing, run `aws update`).
+Routes of the Web Function: `GET /health`, `POST /orders`, `GET /orders/:id`, `GET /slow` (waits 2 seconds, used to show many requests handled together).
 
-1. S3 bucket (keep Block Public Access on)
-   `aws s3 mb s3://BUCKET --region REGION`
+## Before you start
 
-2. SNS topic and email
-   - Console: SNS, Create topic, type Standard, name `orders`. Leave encryption OFF (an encrypted topic can block alarms and other publishers).
-   - Create subscription: protocol Email, your address. Confirm the email.
-   - Copy the topic ARN.
+- An AWS account, and AWS CLI v2 with the `aws lambda-web` commands. Check with `aws lambda-web help` (if the command is missing, run `aws update`).
+- Node.js 22 or newer on your machine (the Web Function itself runs on Node.js 24).
+- **Region:** Web Functions launched in only five Regions: us-east-1, us-east-2, us-west-2, ap-northeast-1 and eu-west-1 (per the AWS launch post). Use `us-east-1` for everything and check the docs for newer Regions.
 
-3. Event Function (Python)
-   - IAM role `order-processor-role`: trust policy `iam/lambda-trust-policy.json`, attach the managed policy AWSLambdaBasicExecutionRole, add the inline policy from `iam/order-processor-policy.json` (replace BUCKET and the topic ARN).
-   - Lambda, Create function, Author from scratch, name `order-processor`, runtime Python 3.13, use the existing role above.
-   - Paste `order-processor/lambda_function.py`, Deploy.
-   - Configuration, Environment variables: `TOPIC_ARN` = your topic ARN.
-   - Add trigger: S3, your bucket, event type All object create events, Prefix `orders/`, Suffix `.json`. Accept the recursion warning: it is safe because results go to `processed/`.
-   - Optional test: upload `sample-order.json` as `orders/order-1001.json` and check the email and logs.
+```bash
+export AWS_REGION=us-east-1
+```
 
-4. Web Function (Node.js 24)
-   - Edit `orders-api/index.js`: set BUCKET to your bucket name.
-   - `cd orders-api && npm ci --omit=dev`
-   - `aws lambda-web deploy --name orders-api --code .`  (press Enter at the prompt). It prints the HTTPS endpoint.
-   - The deploy creates a role named `awscli-lambdaweb-orders-api` (confirm in IAM). Give it S3 access:
-     `aws iam put-role-policy --role-name awscli-lambdaweb-orders-api --policy-name orders-api-s3 --policy-document file://iam/orders-api-policy.json`
-   - Smoke test right after every deploy (a revision can show Active even when requests fail):
-     `curl ENDPOINT_URL/health`
+Create this folder structure and save each file from the sections below:
 
-## Demo flow on camera
+```
+lambda-event-web-functions-demo/
+  orders-api/index.js
+  orders-api/package.json
+  order-processor/lambda_function.py
+  iam/lambda-trust-policy.json
+  iam/order-processor-policy.json
+  iam/orders-api-policy.json
+  sample-order.json
+```
 
-1. Show the architecture slide.
-2. Event Function: show the code (short), the S3 trigger with the `orders/` prefix, the environment variable.
-3. Web Function: show the code (a normal Express server), the endpoint in the console.
-4. Place an order:
-   `curl -X POST ENDPOINT_URL/orders -H "content-type: application/json" -d @sample-order.json`
-   It answers: received.
-5. The email arrives. Open CloudWatch Logs of `order-processor` and show the event.
-6. Check the result: `curl ENDPOINT_URL/orders/1001` shows processed, itemCount, total.
-7. Concurrency: send 20 requests at once, each waits 2 seconds:
-   `time (for i in $(seq 1 20); do curl -s ENDPOINT_URL/slow & done; wait)`
-   Expected: about 2 to 3 seconds in total, with the same envId in the answers. Say: one environment is serving many requests together, an Event Function handles one request per environment.
-   (If Lambda starts a few environments you may see more than one envId. That is fine, explain it.)
+Replace these placeholders: `BUCKET` (your S3 bucket name) and `TOPIC_ARN` (your SNS topic ARN).
 
-## Gotchas to mention
+## Part 1: Event Function
 
-- The Web Function endpoint is public by default (the app must do its own authentication). `--auth-type IamAuth` requires signed requests. Delete the demo afterwards.
-- Do not write the Event Function result under the same S3 prefix that triggers it (infinite loop).
-- Do not keep per-request data in global variables in a Web Function (many requests share one process).
-- Web Functions: Node.js 24 on Arm64 at launch. Check the Regions and runtime again before recording.
+### 1. S3 bucket (keep Block Public Access on)
 
-## Clean up after recording
+```bash
+aws s3 mb s3://BUCKET --region us-east-1
+```
 
-- `aws lambda-web delete-web-function --function-name orders-api`
-  This does not delete: the role `awscli-lambdaweb-orders-api`, the deployment files under `lambda-web/orders-api/` in the S3 bucket `awscli-lambdaweb-ACCOUNT_ID-REGION-an`, and the CloudWatch log groups. Delete those yourself.
-- Delete the Lambda function `order-processor`, its role, and its log group.
-- Delete the SNS topic and subscription.
-- Empty and delete the demo bucket.
-- Check Billing the next day.
+### 2. SNS topic
 
-## Files
+Console: SNS, Create topic, type **Standard**, name `orders`, encryption **off**. Create an **Email** subscription with your address and confirm it from your inbox. Copy the topic ARN.
 
-- `orders-api/index.js`, `orders-api/package.json`: Web Function (Express, Node.js 24)
-- `order-processor/lambda_function.py`: Event Function (Python)
-- `iam/*.json`: policies (replace the placeholders)
-- `sample-order.json`: order to send
-- `s3-test-event.json`: test event for the Lambda console (replace the bucket name)
+### 3. IAM role `order-processor-role`
 
-Tested locally: the Web Function code (with a local fake S3) and the Event Function code (with fake clients). The AWS deploy steps come from the AWS docs and were not run in a real account. Rehearse once in your account.
+Create a role for the Lambda service with this trust policy (`iam/lambda-trust-policy.json`):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Effect": "Allow", "Principal": { "Service": "lambda.amazonaws.com" }, "Action": "sts:AssumeRole" }
+  ]
+}
+```
+
+Attach the managed policy `AWSLambdaBasicExecutionRole`, and add this inline policy (`iam/order-processor-policy.json`). Replace `BUCKET` and the topic ARN:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::REPLACE_BUCKET/orders/*" },
+    { "Effect": "Allow", "Action": "s3:PutObject", "Resource": "arn:aws:s3:::REPLACE_BUCKET/processed/*" },
+    { "Effect": "Allow", "Action": "sns:Publish", "Resource": "REPLACE_TOPIC_ARN" }
+  ]
+}
+```
+
+### 4. Lambda function `order-processor`
+
+Console: Lambda, Create function, Author from scratch, name `order-processor`, runtime **Python 3.13**, use the existing role `order-processor-role`. Paste this code (`order-processor/lambda_function.py`) and click Deploy:
+
+```python
+import json
+import os
+import urllib.parse
+
+import boto3
+
+s3 = boto3.client("s3")
+sns = boto3.client("sns")
+TOPIC_ARN = os.environ["TOPIC_ARN"]  # set in the Lambda console, Configuration, Environment variables
+
+
+def lambda_handler(event, context):
+    processed = 0
+    for record in event["Records"]:
+        bucket = record["s3"]["bucket"]["name"]
+        key = urllib.parse.unquote_plus(record["s3"]["object"]["key"])
+
+        # Safety: only handle files under orders/. Results go to processed/, so there is no loop.
+        if not key.startswith("orders/"):
+            print(f"Skipping {key}")
+            continue
+
+        order = json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
+        total = sum(item["price"] * item["qty"] for item in order["items"])
+        result = {
+            "orderId": order["orderId"],
+            "status": "processed",
+            "itemCount": len(order["items"]),
+            "total": total,
+        }
+
+        out_key = "processed/" + key.split("/", 1)[1]
+        s3.put_object(
+            Bucket=bucket,
+            Key=out_key,
+            Body=json.dumps(result),
+            ContentType="application/json",
+        )
+
+        sns.publish(
+            TopicArn=TOPIC_ARN,
+            Subject=f"Order {order['orderId']} received",
+            Message=f"Order {order['orderId']} has {len(order['items'])} item(s). Total: {total}",
+        )
+        print(json.dumps({"event": "order_processed", **result}))
+        processed += 1
+
+    return {"processed": processed}
+```
+
+Then Configuration, Environment variables: add `TOPIC_ARN` with your topic ARN.
+
+### 5. S3 trigger
+
+On the function page, Add trigger: S3, your bucket, event type **All object create events**, prefix `orders/`, suffix `.json`. Accept the recursion warning. It is safe here because the results go to `processed/`.
+
+### 6. Test it
+
+Save this as `sample-order.json`:
+
+```json
+{
+  "orderId": "1001",
+  "items": [
+    { "name": "Keyboard", "price": 1500, "qty": 1 },
+    { "name": "Mouse", "price": 500, "qty": 2 }
+  ]
+}
+```
+
+```bash
+aws s3 cp sample-order.json s3://BUCKET/orders/order-1001.json
+```
+
+You should receive an email, and `processed/order-1001.json` appears in the bucket. (To test from the Lambda console instead, use this test event and replace the bucket name.)
+
+```json
+{
+  "Records": [
+    {
+      "s3": {
+        "bucket": { "name": "REPLACE_WITH_YOUR_BUCKET" },
+        "object": { "key": "orders/order-1001.json" }
+      }
+    }
+  ]
+}
+```
+
+## Part 2: Web Function
+
+### 1. Create the files
+
+`orders-api/package.json`:
+
+```json
+{
+  "name": "orders-api",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "index.js",
+  "engines": { "node": ">=24" },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.0.0",
+    "express": "^4.19.2"
+  }
+}
+```
+
+`orders-api/index.js` (change the `BUCKET` line to your bucket name):
+
+```js
+import express from 'express';
+import { randomUUID } from 'node:crypto';
+import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
+
+// Change this line to your bucket name (or set a BUCKET environment variable)
+const BUCKET = process.env.BUCKET || 'REPLACE_WITH_YOUR_BUCKET';
+
+// Lambda sets this variable. The fallback is only for running locally.
+const [host, port] = (process.env.AWS_LAMBDA_HTTP_ENDPOINT || '127.0.0.1:3000').split(':');
+
+const s3 = new S3Client({});
+const app = express();
+app.use(express.json({ limit: '1mb' }));
+
+const envId = randomUUID().slice(0, 8); // identifies this execution environment
+let inflight = 0;
+
+app.get('/health', (req, res) => res.json({ status: 'ok', envId }));
+
+// 1. Customer places an order: save it to S3. The Event Function takes over from here.
+app.post('/orders', async (req, res) => {
+  try {
+    const { orderId, items } = req.body ?? {};
+    const validItems =
+      Array.isArray(items) && items.length > 0 &&
+      items.every(i => typeof i.name === 'string' && Number.isFinite(i.price) && i.price >= 0 &&
+                       Number.isInteger(i.qty) && i.qty >= 1);
+    if (typeof orderId !== 'string' || !/^[A-Za-z0-9-]{1,40}$/.test(orderId) || !validItems) {
+      return res.status(400).json({ error: 'Send orderId and items (name, price, qty)' });
+    }
+    await s3.send(new PutObjectCommand({
+      Bucket: BUCKET,
+      Key: `orders/order-${orderId}.json`,
+      Body: JSON.stringify({ orderId, items, receivedAt: new Date().toISOString() }),
+      ContentType: 'application/json'
+    }));
+    console.log(JSON.stringify({ event: 'order_saved', orderId }));
+    res.status(202).json({ orderId, status: 'received' });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Could not save the order' });
+  }
+});
+
+// 2. Check the status: the Event Function writes the result to processed/
+app.get('/orders/:id', async (req, res) => {
+  try {
+    if (!/^[A-Za-z0-9-]{1,40}$/.test(req.params.id)) return res.status(400).json({ error: 'Bad order id' });
+    const out = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: `processed/order-${req.params.id}.json` }));
+    res.json(JSON.parse(await out.Body.transformToString()));
+  } catch (err) {
+    if (err.name === 'NoSuchKey') return res.status(202).json({ orderId: req.params.id, status: 'processing' });
+    console.error(err);
+    res.status(500).json({ error: 'Could not read the order' });
+  }
+});
+
+// 3. Concurrency demo: each request waits 2 seconds (like waiting on a database)
+app.get('/slow', async (req, res) => {
+  inflight++;
+  const inflightAtStart = inflight;
+  await new Promise(r => setTimeout(r, 2000));
+  inflight--;
+  res.json({ envId, inflightAtStart });
+});
+
+app.listen(Number(port), host, () => console.log(`Listening on ${host}:${port}`));
+
+// Lambda sends SIGTERM before it removes an environment
+process.on('SIGTERM', () => process.exit(0));
+```
+
+### 2. Install and deploy
+
+```bash
+cd orders-api
+npm install --omit=dev
+aws lambda-web deploy --name orders-api --code .
+cd ..
+```
+
+Press Enter at the prompt. The command prints your HTTPS endpoint.
+
+### 3. Give the Web Function access to S3
+
+The deploy creates a role named `awscli-lambdaweb-orders-api` (confirm the name in IAM). Save this as `iam/orders-api-policy.json`, replace `BUCKET`:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Effect": "Allow", "Action": "s3:PutObject", "Resource": "arn:aws:s3:::REPLACE_BUCKET/orders/*" },
+    { "Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::REPLACE_BUCKET/processed/*" }
+  ]
+}
+```
+
+```bash
+aws iam put-role-policy --role-name awscli-lambdaweb-orders-api --policy-name orders-api-s3 --policy-document file://iam/orders-api-policy.json
+```
+
+### 4. Smoke test (a deployment can show Active even when requests fail)
+
+```bash
+export URL=https://YOUR-ENDPOINT
+curl $URL/health
+```
+
+## Try it
+
+```bash
+# place an order
+curl -X POST $URL/orders -H "content-type: application/json" -d @sample-order.json
+
+# check the result (shows "processing" until the Event Function finishes)
+curl $URL/orders/1001
+
+# 20 requests at once, each waits 2 seconds. They finish in about 2 to 3 seconds in total
+time (for i in $(seq 1 20); do curl -s $URL/slow & done; wait)
+```
+
+Use a new `orderId` in `sample-order.json` for each new order, or you will overwrite order 1001. If Lambda starts a few environments, you may see more than one `envId` in the `/slow` answers. That is normal.
+
+## Troubleshooting
+
+- `Could not save the order`: the Web Function role has no S3 permission (Part 2, step 3), or the bucket name in `index.js` is wrong.
+- No email: check the SNS subscription is confirmed, `TOPIC_ARN` is correct, and the role has `sns:Publish`. Check the CloudWatch logs of `order-processor`.
+- The function never runs: check the S3 trigger prefix is `orders/` and the file name ends with `.json`.
+- Error 502 from the Web Function: the server must listen on the host and port in the `AWS_LAMBDA_HTTP_ENDPOINT` environment variable (the code above does).
+- `is not valid JSON` error from the Web Function: use `-d @sample-order.json` with the `@` (without it, curl sends the file name as text), and run the command in the folder that has the file.
+
+## Things to remember
+
+- The Web Function endpoint is public by default and your app must do its own authentication. `--auth-type IamAuth` requires signed requests.
+- Never write the Event Function result under the same S3 prefix that triggers it. It would loop and cost money.
+- Do not keep per-request data in global variables in a Web Function. Many requests share one process.
+
+## Clean up
+
+```bash
+aws lambda-web delete-web-function --function-name orders-api
+```
+
+This does **not** delete the role `awscli-lambdaweb-orders-api`, the deployment files under `lambda-web/orders-api/` in the S3 bucket named `awscli-lambdaweb-ACCOUNT_ID-us-east-1-an`, or the CloudWatch log groups. Delete those yourself. Also delete the `order-processor` function and its role, the SNS topic, and the demo bucket (empty it first). Check your Billing page the next day.
+
+## Sources
+
+- AWS docs: https://docs.aws.amazon.com/lambda/latest/dg/web-functions-create.html
+- AWS News Blog: https://aws.amazon.com/blogs/aws/announcing-aws-lambda-web-functions-for-fast-consistent-web-app-performance-anywhere/
