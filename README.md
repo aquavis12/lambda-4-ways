@@ -5,7 +5,11 @@ A small order service built with two kinds of AWS Lambda:
 - **Web Function** (Node.js, Express): a normal web server on Lambda that receives orders.
 - **Event Function** (Python): runs automatically when an order file lands in S3, calculates the total and sends an email.
 
-Made for the V Cloud AI YouTube video "AWS Lambda is NOT Just Lambda Anymore" (in Telugu). Website: https://vishnurachapudi.com
+Made for the V Cloud AI YouTube video "AWS Lambda is NOT Just Lambda Anymore" (in Telugu).
+
+- Watch the video: https://youtu.be/picckt4vNt4
+- Related video, IAM (roles and permissions used in this demo): https://youtu.be/cFA42l3e65U
+- Website: https://vishnurachapudi.com
 
 > This is demo code. The Web Function URL is **public by default**, so delete everything when you finish practising. Always check the AWS Lambda docs for current Regions, runtimes and pricing.
 
@@ -22,7 +26,7 @@ Routes of the Web Function: `GET /health`, `POST /orders`, `GET /orders/:id`, `G
 
 ## Before you start
 
-- An AWS account, and AWS CLI v2 with the `aws lambda-web` commands. Check with `aws lambda-web help` (if the command is missing, run `aws update`).
+- An AWS account, and AWS CLI v2 with the `aws lambda-web` commands (see "Install the AWS CLI" below).
 - Node.js 22 or newer on your machine (the Web Function itself runs on Node.js 24).
 - **Region:** Web Functions launched in only five Regions: us-east-1, us-east-2, us-west-2, ap-northeast-1 and eu-west-1 (per the AWS launch post). Use `us-east-1` for everything and check the docs for newer Regions.
 
@@ -44,6 +48,66 @@ lambda-event-web-functions-demo/
 ```
 
 Replace these placeholders: `BUCKET` (your S3 bucket name) and `TOPIC_ARN` (your SNS topic ARN).
+
+## Install the AWS CLI
+
+Install AWS CLI v2 from the official AWS instructions (https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html).
+
+**Linux (Ubuntu, x86_64 or ARM), install script:**
+
+```bash
+curl -fsSL https://awscli.amazonaws.com/v2/install.sh | bash
+```
+
+This installs for the current user. To install for all users, use `curl -fsSL https://awscli.amazonaws.com/v2/install.sh | sudo bash -s -- --system`.
+
+**Linux x86_64, command line installer:**
+
+```bash
+curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
+unzip awscliv2.zip
+sudo ./aws/install
+```
+
+For Linux ARM, use `awscli-exe-linux-aarch64.zip` in the first command.
+
+**macOS:**
+
+```bash
+curl -fsSL https://awscli.amazonaws.com/v2/install.sh | bash
+```
+
+**Windows (PowerShell):**
+
+```powershell
+irm https://awscli.amazonaws.com/v2/install.ps1 | iex
+```
+
+**Check the installation** (restart your terminal if the command is not found):
+
+```bash
+aws --version
+```
+
+**Update to the latest version** (needed for the `aws lambda-web` commands):
+
+```bash
+aws update
+```
+
+`aws update` works from version 2.36.0 if you installed with the install script or an official installer. On older versions, repeat the install steps. Then check that the Web Functions commands exist:
+
+```bash
+aws lambda-web help
+```
+
+**Connect the CLI to your account:**
+
+```bash
+aws configure
+```
+
+Enter an access key for an IAM user or role that can create the resources in this demo, the Region `us-east-1`, and output format `json`. Do not use the root account, and never share or commit your access keys. (See the IAM video above.) Check who you are with `aws sts get-caller-identity`.
 
 ## Part 1: Event Function
 
