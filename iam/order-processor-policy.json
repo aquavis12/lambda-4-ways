@@ -1,0 +1,8 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::REPLACE_BUCKET/orders/*" },
+    { "Effect": "Allow", "Action": "s3:PutObject", "Resource": "arn:aws:s3:::REPLACE_BUCKET/processed/*" },
+    { "Effect": "Allow", "Action": "sns:Publish", "Resource": "REPLACE_TOPIC_ARN" }
+  ]
+}
